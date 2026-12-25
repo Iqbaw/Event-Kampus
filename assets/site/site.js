@@ -117,17 +117,16 @@
   if (calm) stops.forEach(s => s.classList.add('on'));
   queue();
 
-  /* ---- Huruf judul melebar di dekat kursor, dan bergelombang sendiri ---- */
+  /* ---- Huruf judul melebar di dekat kursor ---- */
   const stretch = $('[data-stretch]');
   if (stretch && !calm) {
     const lines = $$('.line', stretch).map(l => $$('.l', l).map(el => ({ el, base: +el.style.getPropertyValue('--w'), now: 0 })));
     lines.flat().forEach(o => o.now = o.base);
-    let mx = null, my = 0, wave = -1, raf = 0;
+    let mx = null, my = 0, raf = 0;
     const loop = () => {
       raf = 0;
       let moving = false;
-      if (wave >= 0) { wave += .016; if (wave > 1.5) wave = -1; }
-      lines.forEach((ln, li) => {
+      lines.forEach(ln => {
         const boxes = ln.map(o => o.el.getBoundingClientRect());
         const dy = mx === null ? 1 : Math.abs(my - (boxes[0].top + boxes[0].height / 2)) / boxes[0].height;
         const g = ln.map((o, i) => {
@@ -135,26 +134,23 @@
             const dx = (mx - (boxes[i].left + boxes[i].width / 2)) / (boxes[i].height * .8);
             return Math.exp(-dx * dx * 1.6) * clamp(1.3 - dy);
           }
-          if (wave >= 0) { const d = (i / ln.length + li * .12) - wave + .12; return Math.exp(-d * d * 40); }
           return 0;
         });
         // panjang baris dijaga tetap: yang satu melebar, yang lain menyempit
         const sum = g.reduce((a, b) => a + b, 0), mean = sum / ln.length;
         ln.forEach((o, i) => {
-          const target = clamp(o.base + (g[i] - mean) * 78, 50, 150);
+          const target = clamp(o.base + (g[i] - mean) * 40, 50, 150);
           const next = o.now + (target - o.now) * .16;
           if (Math.abs(target - o.now) > .3) { moving = true; o.now = next; o.el.style.setProperty('--w', next.toFixed(1)); }
         });
       });
-      if ((moving || wave >= 0) && !raf) raf = requestAnimationFrame(loop);
+      if (moving && !raf) raf = requestAnimationFrame(loop);
     };
     const go = () => { raf ||= requestAnimationFrame(loop); };
     if (matchMedia('(hover:hover)').matches) {
       stretch.addEventListener('pointermove', e => { mx = e.clientX; my = e.clientY; go(); });
       stretch.addEventListener('pointerleave', () => { mx = null; go(); });
     }
-    const sec = stretch.closest('[data-live]');
-    setInterval(() => { if (mx === null && !document.hidden && live.has(sec)) { wave = 0; go(); } }, 6500);
   }
 
   /* ---- Mata yang mengikuti kursor ---- */
