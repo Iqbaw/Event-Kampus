@@ -62,6 +62,7 @@
 
   /* ---- Satu putaran gulir untuk semua efek ---- */
   const cards = $$('.card');
+  const pin = $('[data-pin]'), gal = $('.gal'), strip = $('.strip');
   const track = $('.track'), ball = $('.ball'), stops = $$('.stop');
   let ticking = false, lastY = scrollY;
   function queue() { if (!ticking) { ticking = true; requestAnimationFrame(frame); } }
@@ -69,7 +70,7 @@
     ticking = false;
     const vh = innerHeight, y = scrollY;
     if (Math.abs(y - lastY) > 6) {
-      bar.classList.toggle('up', y > lastY && y > 500);
+      bar.classList.toggle('up', y > lastY && y > (pin?.classList.contains('pinned') ? pin.offsetHeight : 500));
       lastY = y;
     }
     if (calm) return;
@@ -96,6 +97,18 @@
         out.push(() => c.firstElementChild.style.setProperty('--cov', v));
       });
     }
+    if (flood && live.has(hero)) {
+      const top = scrollY - pin.offsetTop + geo.top;
+      const h = clamp(top / (pin.offsetHeight - hero.offsetHeight) * 1.12);
+      out.push(() => setFlood(h));
+    }
+    if (gal?.classList.contains('slide') && live.has(gal)) {
+      const v = clamp(-gal.getBoundingClientRect().top / (gal.offsetHeight - vh)).toFixed(4);
+      // foto yang sudah lewat tepi kanan dibuka di sini, supaya lompatan gulir tidak meninggalkan ubin kosong
+      const due = $$('.ph:not(.in)', strip).filter(b => b.getBoundingClientRect().left < innerWidth * .94);
+      out.push(() => { strip.style.setProperty('--p', v); due.forEach(b => b.classList.add('in')); });
+      if (!strip._go || due.length) { strip._go = 1; queue(); }
+    }
     if (track && live.has(track.closest('[data-live]'))) {
       const r = track.getBoundingClientRect(), d = ball.offsetWidth;
       const col = getComputedStyle(track).gridTemplateColumns.split(' ').length === 1;
@@ -112,8 +125,59 @@
     }
     out.forEach(f => f());
   }
+  /* ---- Balon sapaan yang membesar jadi halaman berikutnya ---- */
+  const hero = $('.hero'), talkBox = $('.talk'), flood = !calm && pin && $('.flood');
+  const geo = { top: 0 };
+  let flooded = false;
+  const setFlood = h => {
+    hero.style.setProperty('--h', h.toFixed(4));
+    if (h > 0 !== flooded) {
+      flooded = h > 0;
+      flood.classList.toggle('run', flooded);
+      talkBox.style.visibility = flooded ? 'hidden' : '';
+      if (flooded) { geo.word.textContent = talkBox.textContent.trim(); geo.w = geo.word.offsetWidth; geo.ht = geo.word.offsetHeight; }
+    }
+    if (!flooded) return;
+    // kata selalu di tengah bagian balon yang terlihat
+    const k = 1 - h, g = geo.put, L = g.bl * k, R = geo.W - g.br * k, B = geo.H - g.bb * k, T = Math.max(g.bt * k, geo.see * h);
+    const s = Math.min(1, innerWidth * .86 / geo.w, (R - L) * .7 / geo.w);
+    const cx = (L + R) / 2, cy = (T + B) / 2 + geo.ht * s * .04;
+    geo.word.style.transform = `translate(${(cx - geo.w * s / 2).toFixed(1)}px,${(cy - geo.ht * s / 2).toFixed(1)}px) scale(${s.toFixed(4)})`;
+  };
+  function layout() {
+    if (flood) {
+      pin.classList.add('pinned');
+      const H = hero.offsetHeight, b = bar.offsetHeight, r = hero.getBoundingClientRect(), t = talkBox.getBoundingClientRect();
+      const st = pin.style, top = Math.min(b, innerHeight - H);
+      geo.top = top; geo.word = $('b', flood);
+      st.setProperty('--hh', H); st.setProperty('--ht', top);
+      const fz = parseFloat(getComputedStyle(talkBox).fontSize);
+      const put = { bt: t.top - r.top, bl: t.left - r.left, br: r.right - t.right, bb: r.bottom - t.bottom, rd: fz };
+      for (const k in put) flood.style.setProperty('--' + k, put[k].toFixed(1));
+      Object.assign(geo, { put, W: r.width, H, see: Math.max(0, b - top) });
+    }
+    if (gal) {
+      const wide = !calm && matchMedia('(min-width:900px) and (min-height:480px)').matches;
+      gal.classList.toggle('slide', wide);
+      if (wide) gal.style.setProperty('--len', strip.scrollWidth - innerWidth);
+    }
+    queue();
+  }
+  layout();
+  document.fonts?.ready.then(layout);
+  let lastW = innerWidth;
+  addEventListener('resize', () => {
+    // bilah alamat ponsel mengubah tinggi terus-menerus, jadi hanya lebar yang dihitung di sana
+    if (innerWidth !== lastW || matchMedia('(hover:hover)').matches) { lastW = innerWidth; layout(); } else queue();
+  });
   addEventListener('scroll', queue, { passive: true });
-  addEventListener('resize', queue);
+  // foto yang difokus lewat papan ketik ikut digulir ke tengah
+  strip?.addEventListener('focusin', e => {
+    if (!gal.classList.contains('slide') || !e.target.matches(':focus-visible')) return;
+    const r = e.target.getBoundingClientRect(), len = strip.scrollWidth - innerWidth;
+    const x = clamp((r.left + r.width / 2 - strip.getBoundingClientRect().left - innerWidth / 2) / len);
+    scrollTo({ top: scrollY + gal.getBoundingClientRect().top + x * (gal.offsetHeight - innerHeight), behavior: 'instant' });
+  });
   if (calm) stops.forEach(s => s.classList.add('on'));
   queue();
 
@@ -159,11 +223,15 @@
     let ev = null;
     addEventListener('pointermove', e => {
       if (!ev) requestAnimationFrame(() => {
+        if (hero) {
+          hero.style.setProperty('--mx', (ev.clientX / innerWidth * 2 - 1).toFixed(3));
+          hero.style.setProperty('--my', (ev.clientY / innerHeight * 2 - 1).toFixed(3));
+        }
         eyes.forEach(g => {
           if (g.closest('.off')) return;
           const r = g.getBoundingClientRect();
           const dx = ev.clientX - r.left - r.width / 2, dy = ev.clientY - r.top - r.height / 2;
-          const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 160);
+          const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 160) * (+g.dataset.k || 1);
           g.style.setProperty('--ex', (dx / d * k * 1.1).toFixed(2) + 'px');
           g.style.setProperty('--ey', (dy / d * k * .9).toFixed(2) + 'px');
         });
@@ -202,14 +270,110 @@
       talk.classList.remove('sw'); void talk.offsetWidth; talk.classList.add('sw');
       return words[i];
     };
-    let timer = calm ? 0 : setInterval(() => document.hidden || next(), 2600);
+    let timer = calm ? 0 : setInterval(() => document.hidden || flooded || next(), 2600);
     $$('.board button').forEach(b => b.addEventListener('click', () => {
       clearInterval(timer);
       speak(next());
       const body = b.firstElementChild;
       body.classList.remove('hop'); void body.getBoundingClientRect(); body.classList.add('hop');
-      if (!calm) timer = setInterval(() => document.hidden || next(), 2600);
+      if (!calm) timer = setInterval(() => document.hidden || flooded || next(), 2600);
     }));
+  }
+
+  /* ---- Wie geht's dir? ---- */
+  const mood = $('.mood');
+  if (mood) {
+    // tiap wajah: mata rx ry, alis x1 y1 x2 y2, mulut 8 titik
+    const F = {
+      'fröhlich': [9, 13, 48, 56, 78, 50, 55, 112, 100, 118, 145, 112, 100, 188],
+      'verliebt': [9, 13, 44, 50, 74, 44, 66, 124, 100, 142, 134, 124, 100, 166],
+      'überrascht': [15, 20, 42, 42, 76, 34, 82, 146, 100, 104, 118, 146, 100, 192],
+      'wütend': [10, 9, 42, 50, 84, 68, 60, 150, 100, 108, 140, 150, 100, 128],
+      'müde': [14, 2.6, 46, 68, 78, 64, 84, 136, 100, 114, 116, 136, 100, 166]
+    };
+    const word = $('.mood-w', mood), wipe = $('.wipe', mood), guy = $('.guy', mood), btns = $$('.tabs button', mood);
+    const ell = $$('ellipse', mood), bl = $('.bl', mood), br = $('.br', mood), mo = $('.mo', mood), status = $('[role=status]', mood);
+    let cur = 'fröhlich', at = F[cur].slice(), vel = at.map(() => 0), run = 0, auto = 0;
+    const paint = () => {
+      const [rx, ry, x1, y1, x2, y2, ...m] = at.map(v => +v.toFixed(2));
+      ell.forEach(e => { e.setAttribute('rx', Math.max(1, rx)); e.setAttribute('ry', Math.max(1, ry)); });
+      bl.setAttribute('d', `M${x1} ${y1}L${x2} ${y2}`); br.setAttribute('d', `M${200 - x1} ${y1}L${200 - x2} ${y2}`);
+      mo.setAttribute('d', `M${m[0]} ${m[1]}Q${m[2]} ${m[3]} ${m[4]} ${m[5]}Q${m[6]} ${m[7]} ${m[0]} ${m[1]}Z`);
+    };
+    const spring = () => {
+      let move = false;
+      at = at.map((v, i) => {
+        vel[i] = (vel[i] + (F[cur][i] - v) * .11) * .76;
+        if (Math.abs(vel[i]) > .02 || Math.abs(F[cur][i] - v) > .05) move = true;
+        return v + vel[i];
+      });
+      paint(); run = move ? requestAnimationFrame(spring) : 0;
+    };
+    const write = () => {
+      // kata pendek dibuat lebih lebar supaya barisnya selalu penuh
+      const cs = getComputedStyle(word), box = word.clientWidth - parseFloat(cs.paddingLeft) * 2, n = cur.length;
+      const max = innerWidth < 900 ? innerHeight * .24 : innerHeight * .33;
+      const w = Math.min(150, Math.max(78, box / (n * max * .0068))), fs = Math.min(max, box / (n * w * .0068));
+      word.style.setProperty('--fs', fs.toFixed(0));
+      const fill = w => word.innerHTML = [...cur].map((c, i) => `<span class="l" style="--i:${i};--w:${w.toFixed(0)}">${c}</span>`).join('');
+      const long = () => [...word.children].reduce((a, l) => a + l.getBoundingClientRect().width, 0);
+      word.classList.add('still');
+      fill(w);
+      const w2 = Math.min(150, Math.max(70, w * box / long()));
+      fill(w2);
+      word.style.setProperty('--fs', Math.floor(fs * Math.min(1, box / long())));
+      word.classList.remove('still');
+    };
+    const set = (b, say) => {
+      if (b.dataset.m !== cur) {
+        wipe.style.setProperty('--old', getComputedStyle(mood).backgroundColor);
+        cur = b.dataset.m;
+        mood.dataset.now = cur;
+        btns.forEach(x => x.setAttribute('aria-pressed', x === b));
+        $('[data-de]', mood).textContent = cur; $('[data-idn]', mood).textContent = b.dataset.id;
+        write();
+        if (calm) { at = F[cur].slice(); paint(); } else {
+          wipe.classList.remove('run'); guy.classList.remove('hop'); void mood.offsetWidth;
+          wipe.classList.add('run'); guy.classList.add('hop');
+          run ||= requestAnimationFrame(spring);
+        }
+      }
+      if (say) { status.textContent = `Ich bin ${cur}. Aku ${b.dataset.id}.`; speak(`Ich bin ${cur}.`); }
+    };
+    const stop = () => { clearInterval(auto); auto = -1; };
+    btns.forEach(b => b.addEventListener('click', () => { stop(); set(b, true); }));
+    guy.addEventListener('click', () => { stop(); set(btns.find(b => b.dataset.m === cur), true); });
+    write(); document.fonts?.ready.then(write);
+    addEventListener('resize', () => innerWidth !== +word.dataset.w && (word.dataset.w = innerWidth, write()));
+    // berganti sendiri sampai pengunjung memilih
+    if (!calm) new IntersectionObserver(([e]) => {
+      if (auto === -1) return;
+      clearInterval(auto);
+      auto = e.isIntersecting ? setInterval(() => document.hidden || set(btns[(btns.findIndex(b => b.dataset.m === cur) + 1) % btns.length]), 3200) : 0;
+    }, { threshold: .45 }).observe(mood);
+  }
+
+  /* ---- Cuplikan video tanpa suara, dimuat hanya saat terlihat ---- */
+  if (!calm && !navigator.connection?.saveData) {
+    const reel = new IntersectionObserver(es => es.forEach(e => {
+      const el = e.target;
+      if (e.isIntersecting && !el._v) {
+        const v = el._v = document.createElement('video');
+        Object.assign(v, { muted: true, loop: true, playsInline: true, src: el.dataset.loop, tabIndex: -1 });
+        v.setAttribute('aria-hidden', 'true');
+        v.addEventListener('playing', () => v.classList.add('run'), { once: true });
+        $('img', el)?.after(v);
+      }
+      if (el._v?.isConnected) e.isIntersecting ? el._v.play().catch(() => {}) : el._v.pause();
+    }), { threshold: .2 });
+    const start = () => $$('[data-loop]').forEach(el => reel.observe(el));
+    document.readyState === 'complete' ? start() : addEventListener('load', start);
+  }
+
+  /* ---- Layar sentuh: foto lomba terbuka saat kartunya di tengah ---- */
+  if (matchMedia('(hover:none)').matches) {
+    const mid = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle('mid', e.isIntersecting)), { rootMargin: '-42% 0px -42% 0px' });
+    $$('.tile').forEach(t => mid.observe(t));
   }
 
   /* ---- Galeri ---- */
